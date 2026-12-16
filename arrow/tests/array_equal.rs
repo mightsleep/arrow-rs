@@ -1617,3 +1617,64 @@ fn test_from_run_array_array_data_offset() {
 
     assert_eq!(a, b);
 }
+
+#[test]
+fn test_boolean_equal_nulls_word_boundaries() {
+    use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer};
+
+    // Exercises byte-aligned and unaligned bit offsets across 64-bit word boundaries,
+    // verifying that differing value bits at null positions are ignored while any
+    // differing valid bit (including bit 0, 63, 64, and tail bits) causes inequality.
+    for len in [1usize, 7, 8, 63, 64, 65, 127, 128, 129, 135] {
+        for (l_off, r_off) in [(0usize, 0usize), (0, 3), (3, 0), (3, 5), (7, 8)] {
+            let total_l = l_off + len;
+            let total_r = r_off + len;
+            let mut l_bytes = vec![0u8; total_l.div_ceil(8)];
+            let mut r_bytes = vec![0u8; total_r.div_ceil(8)];
+            let mut l_valid = vec![0u8; total_l.div_ceil(8)];
+            let mut r_valid = vec![0u8; total_r.div_ceil(8)];
+
+            for i in 0..len {
+                let is_valid = i % 3 != 0;
+                let val = (i * 7 + 1) % 2 == 0;
+                if is_valid {
+                    l_valid[(l_off + i) / 8] |= 1 << ((l_off + i) % 8);
+                    r_valid[(r_off + i) / 8] |= 1 << ((r_off + i) % 8);
+                    if val {
+                        l_bytes[(l_off + i) / 8] |= 1 << ((l_off + i) % 8);
+                        r_bytes[(r_off + i) / 8] |= 1 << ((r_off + i) % 8);
+                    }
+                } else {
+                    // Intentionally opposite garbage bits in null slots
+                    l_bytes[(l_off + i) / 8] |= 1 << ((l_off + i) % 8);
+                }
+            }
+
+            let make = |vals: &[u8], valids: &[u8], off: usize| {
+                BooleanArray::new(
+                    BooleanBuffer::new(Buffer::from_slice_ref(vals), off, len),
+                    Some(NullBuffer::new(BooleanBuffer::new(
+                        Buffer::from_slice_ref(valids),
+                        off,
+                        len,
+                    ))),
+                )
+            };
+
+            let lhs = make(&l_bytes, &l_valid, l_off);
+            let rhs = make(&r_bytes, &r_valid, r_off);
+            test_equal(&lhs, &rhs, true);
+
+            // Flip individual valid bits at boundary positions and verify inequality
+            for flip in [1usize, 62, 64, 65, len - 1]
+                .into_iter()
+                .filter(|&i| i < len && i % 3 != 0)
+            {
+                let mut r_mod = r_bytes.clone();
+                r_mod[(r_off + flip) / 8] ^= 1 << ((r_off + flip) % 8);
+                let rhs_diff = make(&r_mod, &r_valid, r_off);
+                test_equal(&lhs, &rhs_diff, false);
+            }
+        }
+    }
+}

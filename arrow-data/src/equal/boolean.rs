@@ -2,9 +2,8 @@
 // SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
 // SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
-use crate::bit_iterator::BitIndexIterator;
 use crate::data::{ArrayData, contains_nulls};
-use arrow_buffer::bit_util::get_bit;
+use arrow_buffer::bit_chunk_iterator::BitChunks;
 
 use super::utils::{equal_bits, equal_len};
 
@@ -62,13 +61,44 @@ pub(super) fn boolean_equal(
             len,
         )
     } else {
-        // get a ref of the null buffer bytes, to use in testing for nullness
         let lhs_nulls = lhs.nulls().unwrap();
+        let l_off = lhs_start + lhs.offset();
+        let r_off = rhs_start + rhs.offset();
+        let v_off = lhs_start + lhs_nulls.offset();
+        let valid = lhs_nulls.validity();
 
-        BitIndexIterator::new(lhs_nulls.validity(), lhs_start + lhs_nulls.offset(), len).all(|i| {
-            let lhs_pos = lhs_start + lhs.offset() + i;
-            let rhs_pos = rhs_start + rhs.offset() + i;
-            get_bit(lhs_values, lhs_pos) == get_bit(rhs_values, rhs_pos)
-        })
+        let lhs_chunks = BitChunks::new(lhs_values, l_off, len);
+        let rhs_chunks = BitChunks::new(rhs_values, r_off, len);
+        let valid_chunks = BitChunks::new(valid, v_off, len);
+
+        let body_equal = if (l_off | r_off | v_off).is_multiple_of(8) {
+            let full_bytes = lhs_chunks.chunk_len() * 8;
+            let l_bytes = &lhs_values[l_off / 8..l_off / 8 + full_bytes];
+            let r_bytes = &rhs_values[r_off / 8..r_off / 8 + full_bytes];
+            let v_bytes = &valid[v_off / 8..v_off / 8 + full_bytes];
+            l_bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(r_bytes.as_chunks::<8>().0)
+                .zip(v_bytes.as_chunks::<8>().0)
+                .all(|((lb, rb), vb)| {
+                    let l = u64::from_le_bytes(*lb);
+                    let r = u64::from_le_bytes(*rb);
+                    let v = u64::from_le_bytes(*vb);
+                    ((l ^ r) & v) == 0
+                })
+        } else {
+            lhs_chunks
+                .iter()
+                .zip(rhs_chunks.iter())
+                .zip(valid_chunks.iter())
+                .all(|((l, r), v)| ((l ^ r) & v) == 0)
+        };
+
+        body_equal
+            && ((lhs_chunks.remainder_bits() ^ rhs_chunks.remainder_bits())
+                & valid_chunks.remainder_bits())
+                == 0
     }
 }
