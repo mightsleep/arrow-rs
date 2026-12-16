@@ -40,6 +40,32 @@ fn add_benchmark(c: &mut Criterion) {
 
     let arr_a = create_boolean_array(513, 0.0, 0.5);
     c.bench_function("equal_bool_513", |b| b.iter(|| bench_equal(&arr_a)));
+
+    let arr_a = create_boolean_array(512, 0.5, 0.5);
+    c.bench_function("equal_bool_nulls_512", |b| b.iter(|| bench_equal(&arr_a)));
+
+    let arr_a = create_boolean_array(513, 0.5, 0.5);
+    c.bench_function("equal_bool_nulls_513", |b| b.iter(|| bench_equal(&arr_a)));
+
+    let arr_a = create_boolean_array(51200, 0.1, 0.5);
+    c.bench_function("equal_bool_nulls_10pct_51200", |b| {
+        b.iter(|| bench_equal(&arr_a))
+    });
+
+    let arr_a = create_boolean_array(51200, 0.5, 0.5);
+    c.bench_function("equal_bool_nulls_50pct_51200", |b| {
+        b.iter(|| bench_equal(&arr_a))
+    });
+
+    let arr_a = create_boolean_array(51200, 0.9, 0.5);
+    c.bench_function("equal_bool_nulls_90pct_51200", |b| {
+        b.iter(|| bench_equal(&arr_a))
+    });
+
+    let arr_a_sliced = create_boolean_array(51203, 0.5, 0.5).slice(3, 51200);
+    c.bench_function("equal_bool_nulls_sliced_51200", |b| {
+        b.iter(|| bench_equal(&arr_a_sliced))
+    });
 }
 
 criterion_group!(benches, add_benchmark);
